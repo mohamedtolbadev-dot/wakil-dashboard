@@ -1,0 +1,157 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "mysql"
+  url      = env("DATABASE_URL")
+}
+
+enum Role {
+  ADMIN
+  MERCHANT
+  USER
+}
+
+enum MerchantStatus {
+  ACTIVE
+  SUSPENDED
+}
+
+enum OrderStatus {
+  NEW
+  PENDING
+  CONFIRMED
+  CANCELED
+  NEEDS_HUMAN
+}
+
+enum ConversationMode {
+  AUTO
+  PAUSED
+  NEEDS_HUMAN
+  CLOSED
+}
+
+enum MessageRole {
+  CUSTOMER
+  AI
+  MERCHANT
+  SYSTEM
+}
+
+model User {
+  id           String    @id @default(cuid())
+  email        String    @unique
+  passwordHash String
+  name         String
+  role         Role      @default(MERCHANT)
+  merchantId   String?
+  merchant     Merchant? @relation(fields: [merchantId], references: [id], onDelete: Cascade)
+  createdAt    DateTime  @default(now())
+}
+
+model Merchant {
+  id               String         @id @default(cuid())
+  name             String
+  phone            String?
+  status           MerchantStatus @default(ACTIVE)
+  plan             String         @default("pilot")
+  // Wakil kill switch for this merchant
+  wakilEnabled     Boolean        @default(true)
+  // Google Sheet connection
+  sheetId          String?
+  sheetTab         String         @default("Sheet1")
+  // Confirmation behaviour
+  offer            String?        @db.Text
+  confirmTemplate  String         @db.Text
+  maxAttempts      Int            @default(3)
+  retryIntervalMin Int            @default(120)
+  createdAt        DateTime       @default(now())
+
+  users         User[]
+  orders        Order[]
+  conversations Conversation[]
+}
+
+model Order {
+  id            String      @id @default(cuid())
+  merchantId    String
+  merchant      Merchant    @relation(fields: [merchantId], references: [id], onDelete: Cascade)
+  externalId    String
+  sheetRow      Int?
+  customerName  String
+  phone         String
+  city          String      @default("")
+  address       String      @db.Text
+  product       String
+  offer         String?
+  price         Int?
+  status        OrderStatus @default(NEW)
+  attempts      Int         @default(0)
+  lastContactAt DateTime?
+  createdAt     DateTime    @default(now())
+  updatedAt     DateTime    @updatedAt
+
+  conversation Conversation?
+
+  @@unique([merchantId, externalId])
+  @@index([merchantId, status])
+  @@index([merchantId, createdAt])
+}
+
+model Conversation {
+  id            String           @id @default(cuid())
+  merchantId    String
+  merchant      Merchant         @relation(fields: [merchantId], references: [id], onDelete: Cascade)
+  orderId       String           @unique
+  order         Order            @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  customerPhone String
+  mode          ConversationMode @default(AUTO)
+  lastMessageAt DateTime         @default(now())
+  createdAt     DateTime         @default(now())
+
+  messages Message[]
+
+  @@index([merchantId, mode])
+  @@index([customerPhone])
+}
+
+model Message {
+  id             String       @id @default(cuid())
+  conversationId String
+  conversation   Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  role           MessageRole
+  body           String       @db.Text
+  twilioSid      String?      @unique
+  createdAt      DateTime     @default(now())
+
+  @@index([conversationId, createdAt])
+}
+
+// Global settings (Twilio, OpenAI, Google, AI prompt). Secrets are encrypted.
+model Setting {
+  key       String   @id
+  value     String   @db.Text
+  secret    Boolean  @default(false)
+  updatedAt DateTime @updatedAt
+}
+
+model Blacklist {
+  id        String   @id @default(cuid())
+  phone     String   @unique
+  reason    String?
+  createdAt DateTime @default(now())
+}
+
+model ActivityLog {
+  id         String   @id @default(cuid())
+  level      String   @default("info")
+  action     String
+  actor      String?
+  merchantId String?
+  meta       String?  @db.Text
+  createdAt  DateTime @default(now())
+
+  @@index([createdAt])
+}
