@@ -13,8 +13,9 @@ import { logActivity } from './logs';
 export async function syncMerchantOrders(merchant) {
   if (!merchant.sheetId) return { created: 0, skipped: 0 };
 
-  const rows = await readRows(merchant.sheetId, merchant.sheetTab);
-  const fresh = rows.filter((row) => !row.status || row.status.toLowerCase() === 'new');
+  const rows = await readRows(merchant.sheetId, merchant.sheetTab, merchant.id);
+  const NEW_STATUSES = ['', 'new', 'جديد', 'nouveau', 'جديدة'];
+  const fresh = rows.filter((row) => NEW_STATUSES.includes((row.status || '').toLowerCase().trim()));
   const blacklist = new Set((await prisma.blacklist.findMany({ select: { phone: true } })).map((b) => b.phone));
 
   let created = 0;
@@ -23,20 +24,27 @@ export async function syncMerchantOrders(merchant) {
   for (const row of fresh) {
     if (!row.name && !row.phone && !row.order_id) continue; // empty row
 
-    const externalId = row.order_id || `row-${row.rowNumber}`;
+    const externalId = row.order_id || `${row.phone}-${(row.date || row.rowNumber).toString().replace(/\s+/g, '_')}`;
     const phone = normalizePhone(row.phone);
 
     if (!phone || !row.name || !row.product) {
-      await writeRowStatus(merchant.sheetId, merchant.sheetTab, row.rowNumber, 'invalid');
+      if (row._statusColIndex >= 0) {
+        try {
+          await writeRowStatus(merchant.sheetId, merchant.sheetTab, row.rowNumber, 'invalid', row._statusColIndex, row._updatedColIndex, merchant.id);
+        } catch (error) {
+          await logActivity({ level: 'warn', action: 'sheet.status_update_failed', merchantId: merchant.id, meta: { row: row.rowNumber, error: error.message } });
+        }
+      }
       skipped++;
       continue;
     }
 
     const blocked = blacklist.has(phone);
-    const price = Number.parseInt(row.price, 10);
+    const price = Number.parseInt(String(row.price || '').replace(/[^0-9]/g, ''), 10);
 
+    let order;
     try {
-      await prisma.order.create({
+      order = await prisma.order.create({
         data: {
           merchantId: merchant.id,
           externalId,
@@ -54,7 +62,6 @@ export async function syncMerchantOrders(merchant) {
             : { conversation: { create: { merchantId: merchant.id, customerPhone: phone } } }),
         },
       });
-      await writeRowStatus(merchant.sheetId, merchant.sheetTab, row.rowNumber, blocked ? 'blacklisted' : 'new');
       created++;
     } catch (error) {
       if (error.code === 'P2002') {
@@ -62,6 +69,22 @@ export async function syncMerchantOrders(merchant) {
         continue;
       }
       throw error;
+    }
+
+    if (row._statusColIndex >= 0) {
+      try {
+        await writeRowStatus(
+          merchant.sheetId,
+          merchant.sheetTab,
+          row.rowNumber,
+          blocked ? 'blacklisted' : 'new',
+          row._statusColIndex,
+          row._updatedColIndex,
+          merchant.id
+        );
+      } catch (error) {
+        await logActivity({ level: 'warn', action: 'sheet.status_update_failed', merchantId: merchant.id, meta: { orderId: order.id, row: row.rowNumber, error: error.message } });
+      }
     }
   }
 
@@ -93,8 +116,10 @@ export async function startConfirmation(orderId) {
 }
 
 /** Sends first messages for NEW orders, reminders for silent ones, and hands off after max attempts. */
-export async function processQueue() {
-  const merchants = await prisma.merchant.findMany({ where: { status: 'ACTIVE', wakilEnabled: true } });
+export async function processQueue(merchantId) {
+  const merchants = await prisma.merchant.findMany({
+    where: { status: 'ACTIVE', wakilEnabled: true, ...(merchantId ? { id: merchantId } : {}) },
+  });
   const result = { started: 0, reminded: 0, handedOff: 0, errors: 0 };
 
   for (const merchant of merchants) {
@@ -140,7 +165,7 @@ export async function processQueue() {
 /** One full cycle for a single merchant (used by the "sync now" button). */
 export async function runMerchantCycle(merchant) {
   const sync = await syncMerchantOrders(merchant);
-  const queue = await processQueue();
+  const queue = await processQueue(merchant.id);
   return { ...sync, ...queue };
 }
 
@@ -148,26 +173,27 @@ export async function runMerchantCycle(merchant) {
 // 3) Inbound: customer message -> AI reply
 // ---------------------------------------------------------------------------
 
-async function findConversationByPhone(phone) {
+async function findConversationByPhone(phone, merchantId) {
   const include = { order: true, merchant: true };
+  const merchantFilter = merchantId ? { merchantId } : {};
   const open = await prisma.conversation.findFirst({
-    where: { customerPhone: phone, mode: { not: 'CLOSED' } },
+    where: { customerPhone: phone, mode: { not: 'CLOSED' }, ...merchantFilter },
     orderBy: { lastMessageAt: 'desc' },
     include,
   });
   return (
     open ||
-    prisma.conversation.findFirst({ where: { customerPhone: phone }, orderBy: { lastMessageAt: 'desc' }, include })
+    prisma.conversation.findFirst({ where: { customerPhone: phone, ...merchantFilter }, orderBy: { lastMessageAt: 'desc' }, include })
   );
 }
 
-export async function handleCustomerMessage({ from, body, sid, hasMedia = false }) {
+export async function handleCustomerMessage({ from, body, sid, hasMedia = false, merchantId = null }) {
   const phone = normalizePhone(from);
   if (!phone) return { ignored: true };
 
   if (sid && (await prisma.message.findUnique({ where: { twilioSid: sid } }))) return { duplicate: true };
 
-  const conversation = await findConversationByPhone(phone);
+  const conversation = await findConversationByPhone(phone, merchantId);
   if (!conversation) {
     await logActivity({ level: 'warn', action: 'webhook.unknown_sender', meta: { phone } });
     return { ignored: true };

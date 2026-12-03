@@ -2,54 +2,45 @@ import { prisma } from './prisma';
 import { encrypt, decrypt } from './crypto';
 import { DEFAULT_SYSTEM_PROMPT } from './defaults';
 
-/**
- * Global settings registry. Value resolution: database (admin UI) -> environment variable -> default.
- * Secrets are stored encrypted and never sent back to the browser.
- */
-export const SETTINGS = {
-  'twilio.accountSid': { env: 'TWILIO_ACCOUNT_SID' },
-  'twilio.authToken': { env: 'TWILIO_AUTH_TOKEN', secret: true },
-  'twilio.whatsappFrom': { env: 'TWILIO_WHATSAPP_FROM' },
-  'twilio.contentSid': { env: 'TWILIO_CONTENT_SID' },
-  'openai.apiKey': { env: 'OPENAI_API_KEY', secret: true },
-  'openai.model': { env: 'OPENAI_MODEL', default: 'gpt-4o-mini' },
-  'google.serviceAccount': { env: 'GOOGLE_SERVICE_ACCOUNT_JSON', secret: true },
+export const MERCHANT_SETTINGS = {
+  'twilio.accountSid': {},
+  'twilio.authToken': { secret: true },
+  'twilio.whatsappFrom': {},
+  'twilio.contentSid': {},
+  'openai.apiKey': { secret: true },
+  'openai.model': { default: 'gpt-4o-mini' },
+  'google.serviceAccount': { secret: true },
   'ai.systemPrompt': { default: DEFAULT_SYSTEM_PROMPT },
   'ai.maxUnclear': { default: '2' },
 };
 
-export async function getSetting(key) {
-  const def = SETTINGS[key];
-  if (!def) throw new Error(`Unknown setting: ${key}`);
-
-  const row = await prisma.setting.findUnique({ where: { key } });
+/** Get a per-merchant setting. */
+export async function getMerchantSetting(merchantId, key) {
+  const def = MERCHANT_SETTINGS[key];
+  if (!def) throw new Error(`Unknown merchant setting: ${key}`);
+  const row = await prisma.merchantSetting.findUnique({ where: { merchantId_key: { merchantId, key } } });
   if (row && row.value !== '') {
-    try {
-      return row.secret ? decrypt(row.value) : row.value;
-    } catch {
-      // Unreadable (ENCRYPTION_KEY changed): fall through to env/default
-    }
+    try { return row.secret ? decrypt(row.value) : row.value; } catch {}
   }
-  return (def.env && process.env[def.env]) || def.default || '';
+  return def.default || '';
 }
 
-export async function setSetting(key, value) {
-  const def = SETTINGS[key];
-  if (!def) throw new Error(`Unknown setting: ${key}`);
-
+export async function setMerchantSetting(merchantId, key, value) {
+  const def = MERCHANT_SETTINGS[key];
+  if (!def) throw new Error(`Unknown merchant setting: ${key}`);
   const stored = def.secret && value ? encrypt(value) : value;
-  await prisma.setting.upsert({
-    where: { key },
+  await prisma.merchantSetting.upsert({
+    where: { merchantId_key: { merchantId, key } },
     update: { value: stored, secret: Boolean(def.secret) },
-    create: { key, value: stored, secret: Boolean(def.secret) },
+    create: { merchantId, key, value: stored, secret: Boolean(def.secret) },
   });
 }
 
-/** Safe view for the UI: plain values for normal settings, only `configured` for secrets. */
-export async function getSettingsView() {
+/** Safe view for merchant settings UI. */
+export async function getMerchantSettingsView(merchantId) {
   const view = {};
-  for (const [key, def] of Object.entries(SETTINGS)) {
-    const value = await getSetting(key);
+  for (const [key, def] of Object.entries(MERCHANT_SETTINGS)) {
+    const value = await getMerchantSetting(merchantId, key);
     view[key] = def.secret ? { secret: true, configured: Boolean(value) } : { value };
   }
   return view;

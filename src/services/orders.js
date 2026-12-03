@@ -32,7 +32,8 @@ export async function pushStatusToSheet(order) {
       merchant.sheetTab,
       order.sheetRow,
       order.externalId,
-      order.status.toLowerCase()
+      order.status.toLowerCase(),
+      order.merchantId
     );
   } catch (error) {
     await logActivity({
@@ -48,6 +49,7 @@ export async function pushStatusToSheet(order) {
 export async function sendAndStore({ conversation, order, body, role, useTemplate = false }) {
   const sid = await sendWhatsApp(conversation.customerPhone, body, {
     template: useTemplate ? templateVariables(order) : undefined,
+    merchantId: order.merchantId,
   });
   const now = new Date();
   await prisma.$transaction([

@@ -12,8 +12,8 @@ export function httpError(status, message) {
 
 /**
  * Wraps an API handler with auth + error handling.
- * options.role     -> required role ('ADMIN' | 'MERCHANT')
- * options.merchant -> requires a merchant context (own account or admin "view as")
+ * options.role     -> required role ('MERCHANT' | 'USER')
+ * options.merchant -> requires a merchant context
  * Handler receives: { request, params, session, merchantId }
  */
 export function route(handler, { role, merchant } = {}) {
@@ -26,7 +26,7 @@ export function route(handler, { role, merchant } = {}) {
     if (!allowed.includes(session.role)) return fail('غير مسموح', 403);
   }
 
-      const merchantId = session.viewAs || session.merchantId || null;
+      const merchantId = session.merchantId || null;
       if (merchant && !merchantId) return fail('لا يوجد حساب تاجر مرتبط', 400);
 
       return await handler({ request, params: context?.params || {}, session, merchantId });

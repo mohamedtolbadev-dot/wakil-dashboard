@@ -16,7 +16,7 @@ export const GET = route(
 export const POST = route(
   async ({ request, merchantId, params, session }) => {
     const payload = await request.json().catch(() => ({}));
-    const actor = session.viewAs ? 'admin' : 'merchant';
+    const actor = 'merchant';
     return ok({ conversation: await applyAction(merchantId, params.id, payload, actor) });
   },
   { merchant: true }

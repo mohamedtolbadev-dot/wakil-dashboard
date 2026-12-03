@@ -1,4 +1,4 @@
-import { validateTwilioRequest } from '@/services/twilio';
+import { resolveMerchantIdFromWhatsAppNumber, validateTwilioRequest } from '@/services/twilio';
 import { handleCustomerMessage } from '@/services/confirmation';
 import { logActivity } from '@/services/logs';
 
@@ -14,6 +14,7 @@ export async function POST(request) {
 
   const valid = await validateTwilioRequest(request.headers.get('x-twilio-signature'), params);
   if (!valid) return new Response('Forbidden', { status: 403 });
+  const merchantId = await resolveMerchantIdFromWhatsAppNumber(params.To);
 
   try {
     await handleCustomerMessage({
@@ -21,6 +22,7 @@ export async function POST(request) {
       body: (params.Body || '').trim(),
       sid: params.MessageSid,
       hasMedia: Number(params.NumMedia || 0) > 0,
+      merchantId,
     });
   } catch (error) {
     console.error('[webhook]', error);

@@ -1,6 +1,5 @@
 /* eslint-disable */
-// Usage:  npm run db:seed          -> creates the admin account
-//         npm run db:seed:demo     -> admin + a demo merchant with sample data
+// Usage:  npm run db:seed:demo -> creates a demo merchant
 try { require('dotenv').config(); } catch {}
 
 const { PrismaClient } = require('@prisma/client');
@@ -13,18 +12,6 @@ const CONFIRM_TEMPLATE = `السلام عليكم {name} 👋
 واش نأكدو ليك الطلبية؟ جاوبنا بـ "نعم" باش نأكدوها.`;
 
 const ago = (minutes) => new Date(Date.now() - minutes * 60 * 1000);
-
-async function seedAdmin() {
-  const email = (process.env.ADMIN_EMAIL || 'admin@wakil.ma').toLowerCase();
-  const password = process.env.ADMIN_PASSWORD || 'change-me-123';
-
-  await prisma.user.upsert({
-    where: { email },
-    update: {},
-    create: { email, name: 'Admin', role: 'ADMIN', passwordHash: await bcrypt.hash(password, 10) },
-  });
-  console.log(`Admin ready: ${email}`);
-}
 
 async function seedDemo() {
   const email = 'demo@wakil.ma';
@@ -105,7 +92,6 @@ async function seedUser() {
 }
 
 async function main() {
-  await seedAdmin();
   if (process.argv.includes('--demo')) await seedDemo();
   if (process.argv.includes('--user')) await seedUser();
 }

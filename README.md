@@ -16,7 +16,7 @@ Landing page ──> Google Sheet ──(cron / زر مزامنة)──> MySQL 
 ```
 
 - **التاجر** (`/dashboard`): طلبيات، محادثات live، إيقاف Wakil والتدخل، إعدادات الشيت ورسالة التأكيد.
-- **الأدمين** (`/admin`): الكليانات، مفاتيح Twilio/OpenAI/Google (مشفرة)، prompt الـ AI، السجلات، القائمة السوداء، "دخول بحساب الكليان".
+- التجار كيأنشئو حساباتهم من `/signup` وكيديرو إعداداتهم ومستضافتهم من اللوحة الخاصة بهم.
 
 ## التشغيل
 
@@ -24,14 +24,13 @@ Landing page ──> Google Sheet ──(cron / زر مزامنة)──> MySQL 
 npm install
 cp .env.example .env        # عمّر القيم (DATABASE_URL, AUTH_SECRET, ENCRYPTION_KEY, ...)
 npm run db:push             # كيصاوب الجداول فـ MySQL
-npm run db:seed             # كيصاوب حساب الأدمين (ADMIN_EMAIL / ADMIN_PASSWORD)
 npm run db:seed:demo        # (اختياري) كليان تجريبي: demo@wakil.ma / demo1234
 npm run dev                 # http://localhost:3000
 ```
 
 للإنتاج: `npm run build && npm start`.
 
-## الإعداد (من `/admin/integrations` أو `.env`)
+## الإعداد (من `/dashboard/settings`)
 
 1. **Twilio**: Account SID + Auth Token + رقم WhatsApp (`whatsapp:+...`).
    - فـ Twilio Console حط **Webhook** (When a message comes in) = `APP_URL/api/twilio/webhook` (POST).
@@ -45,10 +44,12 @@ npm run dev                 # http://localhost:3000
    (cron-job.org، Vercel Cron، أو `crontab` + curl). كيستورد الطلبيات الجديدة، كيصيفط الرسائل والتذكيرات.
    التاجر عندو زر "مزامنة الشيت الآن" فـ الداشبورد.
 
-## أعمدة الشيت (السطر الأول)
+## عناوين أعمدة الشيت (السطر الأول)
 
 `order_id | date | name | phone | city | address | product | offer | price | status | updated_at`
 
+- ترتيب الأعمدة غير مهم؛ Wakil يحدد الحقول من أسماء العناوين. يدعم بعض العناوين الفرنسية والعربية مثل `Nom`, `Téléphone`, `Ville`, `Adresse`, `Produit`, `Prix`, `Statut`.
+- الحقول الأساسية للاستيراد: الاسم، الهاتف، والمنتج. `order_id` و`status` و`updated_at` موصى بها لتفادي التكرار ومزامنة الحالة.
 - الصفحة كتكتب الصف و `status` خاوي (ولا `new`).
 - Wakil كيبدل `status`: `new → pending → confirmed / canceled / needs_human` (نسخة احتياطية، الأصل فـ MySQL).
 - أرقام غير صالحة كتتعلم `invalid`، والأرقام فالقائمة السوداء `blacklisted`.
@@ -71,11 +72,10 @@ Deploy > Web app > Anyone، وبعثو من الـ form بـ `fetch(url, {method
 prisma/            schema.prisma + seed.js
 src/lib/           auth, session-token, crypto, settings, http (route wrapper), phone, format, constants, defaults
 src/services/      twilio, openai, sheets, orders, confirmation (المنطق الأساسي), conversations, stats, logs
-src/app/api/       auth, twilio/webhook, cron/run, sync, conversations, settings, admin/*
+src/app/api/       auth, twilio/webhook, cron/run, sync, conversations, settings
 src/app/dashboard/ التاجر: overview, orders, conversations (+[id]), settings
-src/app/admin/     الأدمين: overview, clients, integrations, ai, logs, blacklist
 src/components/    UI + forms (client components)
-middleware.js      حماية /dashboard و /admin
+middleware.js      حماية صفحات /dashboard
 ```
 
 ## ملاحظات
@@ -85,4 +85,4 @@ middleware.js      حماية /dashboard و /admin
 - الزبون كيتعرف بالهاتف: إلا زبون عندو طلبيتين مفتوحتين، كيتعامل مع الأحدث.
 - رسائل التاجر الحرة كتخدم غير داخل نافذة 24 ساعة من آخر رسالة للزبون (قيد WhatsApp).
 - الرد الصوتي/الصور: كتتحول المحادثة تلقائيا للتاجر.
-- أماكن التعديل السريع: prompt الـ AI (`/admin/ai`)، منطق التأكيد (`src/services/confirmation.js`)، أعمدة الشيت (`src/services/sheets.js`).
+- أماكن التعديل السريع: prompt الـ AI (`/dashboard/settings`)، منطق التأكيد (`src/services/confirmation.js`)، أعمدة الشيت (`src/services/sheets.js`).

@@ -8,7 +8,6 @@ datasource db {
 }
 
 enum Role {
-  ADMIN
   MERCHANT
   USER
 }
@@ -129,12 +128,17 @@ model Message {
   @@index([conversationId, createdAt])
 }
 
-// Global settings (Twilio, OpenAI, Google, AI prompt). Secrets are encrypted.
-model Setting {
-  key       String   @id
-  value     String   @db.Text
-  secret    Boolean  @default(false)
-  updatedAt DateTime @updatedAt
+// Per-merchant settings (Twilio, OpenAI, Google). Secrets are encrypted.
+model MerchantSetting {
+  id         String   @id @default(cuid())
+  merchantId String
+  key        String
+  value      String   @db.Text
+  secret     Boolean  @default(false)
+  updatedAt  DateTime @updatedAt
+
+  @@unique([merchantId, key])
+  @@index([merchantId])
 }
 
 model Blacklist {

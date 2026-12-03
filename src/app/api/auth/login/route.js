@@ -17,5 +17,5 @@ export async function POST(request) {
   if (user.merchant?.status === 'SUSPENDED') return fail('هذا الحساب موقوف، تواصل مع الدعم', 403);
 
   await writeSession({ uid: user.id, role: user.role, merchantId: user.merchantId });
-  return ok({ redirect: user.role === 'ADMIN' ? '/admin' : '/dashboard' });
+  return ok({ redirect: '/dashboard' });
 }

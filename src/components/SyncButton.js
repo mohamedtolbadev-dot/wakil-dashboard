@@ -14,7 +14,8 @@ export default function SyncButton() {
     setMessage(null);
     try {
       const { result } = await api('/api/sync', 'POST');
-      setMessage({ ok: true, text: `طلبيات جديدة: ${result.created} · رسائل مرسلة: ${result.started + result.reminded}` });
+      const failures = result.errors ? ` · فشل إرسال ${result.errors}` : '';
+      setMessage({ ok: true, text: `طلبيات جديدة: ${result.created} · رسائل مرسلة: ${result.started + result.reminded}${failures}` });
       router.refresh();
     } catch (error) {
       setMessage({ ok: false, text: error.message });

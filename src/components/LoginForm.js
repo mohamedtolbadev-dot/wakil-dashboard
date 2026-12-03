@@ -2,6 +2,7 @@
 
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
+import Link from 'next/link';
 import { api } from '@/lib/api';
 import { Notice } from './ui';
 
@@ -40,6 +41,10 @@ export default function LoginForm({ suspended }) {
       <button type="submit" disabled={busy} className="btn btn-primary w-full">
         {busy ? 'جاري الدخول...' : 'دخول'}
       </button>
+      <p className="text-center text-sm text-ink-soft">
+        ما عندكش حساب؟{' '}
+        <Link href="/signup" className="font-bold text-brand hover:underline">أنشئ حساب تاجر</Link>
+      </p>
     </form>
   );
 }

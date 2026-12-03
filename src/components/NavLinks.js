@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { Bot, LayoutDashboard, MessagesSquare, Package, Plug, ScrollText, Settings, ShieldBan, Users } from 'lucide-react';
+import { LayoutDashboard, MessagesSquare, Package, Settings } from 'lucide-react';
 
 // Icons are referenced by key because server layouts cannot pass components to client components.
 const ICONS = {
@@ -10,14 +10,9 @@ const ICONS = {
   orders: Package,
   conversations: MessagesSquare,
   settings: Settings,
-  clients: Users,
-  integrations: Plug,
-  ai: Bot,
-  logs: ScrollText,
-  blacklist: ShieldBan,
 };
 
-const ROOTS = ['/dashboard', '/admin'];
+const ROOTS = ['/dashboard'];
 
 /** Bottom tab bar on mobile, vertical list in the sidebar on desktop. One accent color, solid fills only. */
 export default function NavLinks({ links, badges = {} }) {

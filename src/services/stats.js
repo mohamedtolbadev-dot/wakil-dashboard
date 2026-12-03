@@ -42,15 +42,3 @@ export async function getMerchantStats(merchantId) {
   return { today, days, needsHuman, rate };
 }
 
-export async function getAdminStats() {
-  const dayAgo = new Date(Date.now() - 24 * 60 * 60 * 1000);
-  const [merchants, activeMerchants, orders24h, ordersTotal, needsHuman, messages24h] = await Promise.all([
-    prisma.merchant.count(),
-    prisma.merchant.count({ where: { status: 'ACTIVE' } }),
-    prisma.order.count({ where: { createdAt: { gte: dayAgo } } }),
-    prisma.order.count(),
-    prisma.conversation.count({ where: { mode: 'NEEDS_HUMAN' } }),
-    prisma.message.count({ where: { createdAt: { gte: dayAgo }, role: { in: ['AI', 'MERCHANT'] } } }),
-  ]);
-  return { merchants, activeMerchants, orders24h, ordersTotal, needsHuman, messages24h };
-}

@@ -1,12 +1,28 @@
 import { JWT } from 'google-auth-library';
-import { getSetting } from '@/lib/settings';
+import { getMerchantSetting } from '@/lib/settings';
 
 /** Expected column order in the merchant's sheet (row 1 = headers). */
 export const SHEET_COLUMNS = [
   'order_id', 'date', 'name', 'phone', 'city', 'address', 'product', 'offer', 'price', 'status', 'updated_at',
 ];
-const STATUS_COL = 'J';
-const UPDATED_COL = 'K';
+
+/** Maps alternative header names to internal field names. */
+const COLUMN_ALIASES = {
+  nom: 'name', prénom: 'name', prenom: 'name',
+  téléphone: 'phone', telephone: 'phone', tel: 'phone', 'n° tel': 'phone',
+  ville: 'city',
+  adresse: 'address',
+  produit: 'product',
+  taille: 'offer', couleur: 'offer', 'taille/couleur': 'offer',
+  prix: 'price', 'prix (dh)': 'price',
+  statut: 'status', état: 'status', etat: 'status',
+  date: 'date',
+};
+
+function normalizeHeader(h) {
+  const key = String(h).trim().toLowerCase();
+  return COLUMN_ALIASES[key] || key;
+}
 
 export function parseSheetId(urlOrId) {
   if (!urlOrId) return null;
@@ -15,8 +31,9 @@ export function parseSheetId(urlOrId) {
   return /^[a-zA-Z0-9_-]{20,}$/.test(urlOrId.trim()) ? urlOrId.trim() : null;
 }
 
-async function loadServiceAccount() {
-  const raw = await getSetting('google.serviceAccount');
+async function loadServiceAccount(merchantId) {
+  if (!merchantId) throw new Error('Google Service Account غير مربوط بتاجر');
+  const raw = await getMerchantSetting(merchantId, 'google.serviceAccount');
   if (!raw) throw new Error('Google Service Account غير مضبوط');
   try {
     return JSON.parse(raw);
@@ -25,16 +42,16 @@ async function loadServiceAccount() {
   }
 }
 
-export async function getServiceAccountEmail() {
+export async function getServiceAccountEmail(merchantId) {
   try {
-    return (await loadServiceAccount()).client_email || '';
+    return (await loadServiceAccount(merchantId)).client_email || '';
   } catch {
     return '';
   }
 }
 
-export async function getAccessToken() {
-  const account = await loadServiceAccount();
+export async function getAccessToken(merchantId) {
+  const account = await loadServiceAccount(merchantId);
   const client = new JWT({
     email: account.client_email,
     key: account.private_key,
@@ -45,8 +62,8 @@ export async function getAccessToken() {
   return token;
 }
 
-async function sheetsRequest(sheetId, path, init = {}) {
-  const token = await getAccessToken();
+async function sheetsRequest(merchantId, sheetId, path, init = {}) {
+  const token = await getAccessToken(merchantId);
   const response = await fetch(`https://sheets.googleapis.com/v4/spreadsheets/${sheetId}${path}`, {
     ...init,
     headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
@@ -63,39 +80,88 @@ async function sheetsRequest(sheetId, path, init = {}) {
 const range = (tab, a1) => encodeURIComponent(`${tab}!${a1}`);
 
 /** Reads all data rows as objects keyed by SHEET_COLUMNS, plus `rowNumber`. */
-export async function readRows(sheetId, tab) {
-  const data = await sheetsRequest(sheetId, `/values/${range(tab, 'A2:K')}`);
-  return (data.values || []).map((cells, index) => {
-    const row = { rowNumber: index + 2 };
-    SHEET_COLUMNS.forEach((column, i) => {
-      row[column] = String(cells[i] ?? '').trim();
+export async function readRows(sheetId, tab, merchantId) {
+  const data = await sheetsRequest(merchantId, sheetId, `/values/${range(tab, 'A1:Z')}`);
+  const [headerRow, ...dataRows] = data.values || [];
+  if (!headerRow) return [];
+
+  const headers = headerRow.map(normalizeHeader);
+  const statusColIndex = headers.indexOf('status');
+  const updatedColIndex = headers.indexOf('updated_at');
+
+  return dataRows.map((cells, index) => {
+    const row = { rowNumber: index + 2, _statusColIndex: statusColIndex, _updatedColIndex: updatedColIndex };
+    headers.forEach((col, i) => {
+      if (!col || col === 'updated_at') return;
+      // إلا عندنا taille و couleur نجمعهم فـ offer
+      if (col === 'offer' && row.offer) {
+        row.offer = `${row.offer} - ${String(cells[i] ?? '').trim()}`;
+      } else {
+        row[col] = String(cells[i] ?? '').trim();
+      }
     });
     return row;
   });
 }
 
-/** Writes status + updated_at on a row. */
-export async function writeRowStatus(sheetId, tab, rowNumber, status) {
-  await sheetsRequest(
-    sheetId,
-    `/values/${range(tab, `${STATUS_COL}${rowNumber}:${UPDATED_COL}${rowNumber}`)}?valueInputOption=RAW`,
-    { method: 'PUT', body: JSON.stringify({ values: [[status, new Date().toISOString()]] }) }
-  );
+function colLetter(index) {
+  let value = index + 1;
+  let result = '';
+  while (value > 0) {
+    const remainder = (value - 1) % 26;
+    result = String.fromCharCode(65 + remainder) + result;
+    value = Math.floor((value - 1) / 26);
+  }
+  return result;
 }
 
-/** Same as writeRowStatus but first checks that the row still holds the expected order_id. */
-export async function writeRowStatusIfMatch(sheetId, tab, rowNumber, externalId, status) {
-  const data = await sheetsRequest(sheetId, `/values/${range(tab, `A${rowNumber}`)}`);
-  const current = String(data.values?.[0]?.[0] ?? '').trim();
-  if (current && current !== externalId) return false;
-  await writeRowStatus(sheetId, tab, rowNumber, status);
+/** Writes status + updated_at on a row. */
+export async function writeRowStatus(sheetId, tab, rowNumber, status, statusColIndex = 9, updatedColIndex = null, merchantId) {
+  if (statusColIndex < 0) return false;
+  const sc = colLetter(statusColIndex);
+  await sheetsRequest(
+    merchantId,
+    sheetId,
+    `/values/${range(tab, `${sc}${rowNumber}`)}?valueInputOption=RAW`,
+    { method: 'PUT', body: JSON.stringify({ values: [[status]] }) }
+  );
+  if (updatedColIndex !== null && updatedColIndex >= 0) {
+    const updatedCol = colLetter(updatedColIndex);
+    await sheetsRequest(
+      merchantId,
+      sheetId,
+      `/values/${range(tab, `${updatedCol}${rowNumber}`)}?valueInputOption=RAW`,
+      { method: 'PUT', body: JSON.stringify({ values: [[new Date().toISOString()]] }) }
+    );
+  }
   return true;
 }
 
-/** Checks access and header row. Returns { ok, missing }. */
-export async function testSheet(sheetId, tab) {
-  const data = await sheetsRequest(sheetId, `/values/${range(tab, 'A1:K1')}`);
-  const headers = (data.values?.[0] || []).map((h) => String(h).trim().toLowerCase());
-  const missing = SHEET_COLUMNS.filter((column, i) => headers[i] !== column);
-  return { ok: missing.length === 0, missing };
+/** Same as writeRowStatus but first checks that the row still holds the expected order_id. */
+export async function writeRowStatusIfMatch(sheetId, tab, rowNumber, externalId, status, merchantId) {
+  const data = await sheetsRequest(merchantId, sheetId, `/values/${range(tab, 'A1:Z1')}`);
+  const headers = (data.values?.[0] || []).map(normalizeHeader);
+  const statusColIndex = headers.indexOf('status');
+  if (statusColIndex < 0) return false;
+
+  const orderIdColIndex = headers.indexOf('order_id');
+  if (orderIdColIndex >= 0) {
+    const orderIdCol = colLetter(orderIdColIndex);
+    const rowData = await sheetsRequest(merchantId, sheetId, `/values/${range(tab, `${orderIdCol}${rowNumber}`)}`);
+    const current = String(rowData.values?.[0]?.[0] ?? '').trim();
+    if (current && current !== externalId) return false;
+  }
+
+  const updatedColIndex = headers.indexOf('updated_at');
+  return writeRowStatus(sheetId, tab, rowNumber, status, statusColIndex, updatedColIndex, merchantId);
+}
+
+/** Checks access and header row. Returns { ok, missing, headers }. */
+export async function testSheet(sheetId, tab, merchantId) {
+  const data = await sheetsRequest(merchantId, sheetId, `/values/${range(tab, 'A1:Z1')}`);
+  const headers = (data.values?.[0] || []).map(normalizeHeader);
+  const required = ['name', 'phone', 'product'];
+  const missingRequired = required.filter((col) => !headers.includes(col));
+  const missingOptional = SHEET_COLUMNS.filter((col) => !required.includes(col) && !headers.includes(col));
+  return { ok: missingRequired.length === 0, missingRequired, missingOptional, headers };
 }

@@ -33,7 +33,7 @@ export const PUT = route(
       },
     });
 
-    await logActivity({ action: 'merchant.settings_saved', actor: session.viewAs ? 'admin' : 'merchant', merchantId });
+    await logActivity({ action: 'merchant.settings_saved', actor: 'merchant', merchantId });
     return ok();
   },
   { merchant: true }
@@ -45,12 +45,19 @@ export const POST = route(
     const merchant = await prisma.merchant.findUnique({ where: { id: merchantId } });
     if (!merchant?.sheetId) throw httpError(400, 'احفظ رابط Google Sheet أولا');
 
-    const result = await testSheet(merchant.sheetId, merchant.sheetTab);
+    const result = await testSheet(merchant.sheetId, merchant.sheetTab, merchantId);
+    const requiredMessage = result.ok
+      ? 'تم الاتصال بالشيت بنجاح، والأعمدة الأساسية موجودة ✅'
+      : `تم الاتصال بالشيت، لكن الأعمدة الأساسية التالية ناقصة: ${result.missingRequired.join(', ')}`;
+    const optionalMessage = result.missingOptional.length
+      ? ` أعمدة اختيارية غير موجودة: ${result.missingOptional.join(', ')}.`
+      : '';
     return ok({
-      message: result.ok
-        ? 'الاتصال ناجح، الأعمدة صحيحة ✅'
-        : `الاتصال ناجح لكن الأعمدة غير مطابقة. المتوقع بالترتيب: order_id, date, name, phone, city, address, product, offer, price, status, updated_at`,
+      message: `${requiredMessage}${optionalMessage}`,
       warning: !result.ok,
+      missingRequired: result.missingRequired,
+      missingOptional: result.missingOptional,
+      headers: result.headers,
     });
   },
   { merchant: true }
